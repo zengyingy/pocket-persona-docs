@@ -1,10 +1,12 @@
 # V4 客户端接口文档
 
-适用于移动端接入。通用同步协议见[移动端数据同步接口设计 V4](MOBILE_DATA_SYNC_DESIGN_V4.md)。长期记忆采用[长期记忆设计](CHAT_MEMORY_DESIGN_FINAL.md)定义的 `memories` Scope。网红人设采用[网红资料同步设计](ROLE_PROFILE_SYNC_DESIGN.md)，通过消息创建回包交付。更新于 2026-11-27。
+适用于移动端接入。通用同步协议见[移动端数据同步接口设计 V4](MOBILE_DATA_SYNC_DESIGN_V4.md)。长期记忆采用[长期记忆设计](CHAT_MEMORY_DESIGN_FINAL.md)定义的 `memories` Scope。网红人设采用[网红资料同步设计](ROLE_PROFILE_SYNC_DESIGN.md)，通过消息创建回包交付。更新于 2026-12-01。
 
-账号已读与未读汇总修订（2026-11-27，代码已接入、已部署）：新增 `PUT /auto-media/api/chat/roles/{role_id}/read-position` 和只读的 `POST /auto-media/api/chat/threads/summary`。会话列表按有效本地位置、服务端当前Epoch已读位置、0的顺序选择计数基准，先计算本次未读数，再单调推进本页实际返回会话的服务端已读位置；新增 `server_read_through_object_seq` 区分保存后位置与计数前基准。本修订覆盖旧的“未读无状态、各设备已读互不恢复”接口约定，详见第3节；接口代码及离线测试已接入，目标环境部署后方可调用新合同。
+账号已读与未读汇总修订（2026-11-27，代码已接入、尚未部署）：新增 `PUT /auto-media/api/chat/roles/{role_id}/read-position` 和只读的 `POST /auto-media/api/chat/threads/summary`。会话列表按有效本地位置、服务端当前Epoch已读位置、0的顺序选择计数基准，先计算本次未读数，再单调推进本页实际返回会话的服务端已读位置；新增 `server_read_through_object_seq` 区分保存后位置与计数前基准。本修订覆盖旧的“未读无状态、各设备已读互不恢复”接口约定，详见第3节；接口代码及离线测试已接入，目标环境部署后方可调用新合同。
 
-模型接口修订（2026-11-25确认，2026-11-26更新，代码已接入、已部署）：第16节规定 `chat`、`embedding` 模型查询、固定版本文件清单及并发Range下载/断点续传接口，支持iOS/Android。本次客户端embedding与服务端记忆模型独立，消息/记忆同步接口仍不携带模型协商字段，边界见第11节。
+模型接口修订（2026-11-25确认，2026-11-26更新，代码已接入、尚未部署）：第16节规定 `chat`、`embedding` 模型查询、固定版本文件清单及并发Range下载/断点续传接口，支持iOS/Android。本次客户端embedding与服务端记忆模型独立，消息/记忆同步接口仍不携带模型协商字段，边界见第11节。
+
+云端模型下载修订（2026-12-01）。完成云端切换后，所有已发布版本的模型清单统一返回`/client-models/{release_id}/{file_id}`作为`download_url`，包括迁移后的历史版本。App用配置的下载origin `https://data.inyuu.net`拼接成无过期时间的公开直链。模型目录与固定版本清单通过业务API登录访问，文件直接从云端下载。调用规则见第16节。
 
 亲密度与主动消息修订（2026-11-17）：亲密度快照统一为 `intimacy_score: {version, data: {level}}`，仅通过 `messages:batchCreate` 按独立版本回传；本次不增加亲密度读取接口，不扩展 `sync-state`，也不允许空消息批次。亲密度升级主动消息使用正式 `MessageContent.proactive_context` 交付触发信息，详见 2.2.1、5.4 和 5.5；服务端来源、监测、生成及重试规则以[聊天服务端完整设计](SERVER_DESIGN_FINAL.md)的亲密度模块为准。本修订覆盖其他同步专题文档中的旧 `score` 字段和亲密度 Epoch 特例。
 
@@ -37,8 +39,7 @@ post链接客户端确认写入修订（2026-11-24，用户确认，代码已接
 | POST /auto-media/api/chat/roles/{role_id}/multimodal-tasks/{task_id}:cancel | 幂等取消业务生成任务 |
 | GET /auto-media/api/chat/models?platform={platform} | 查询指定平台当前发布的chat/embedding模型，字段见第16节 |
 | GET /auto-media/api/chat/models/{model_type}/releases/{release_id} | 查询指定已发布版本的完整文件清单 |
-| GET /auto-media/api/chat/models/{model_type}/releases/{release_id}/files/{file_id} | 下载不可变版本文件，支持单区间Range及多个请求并行 |
-| HEAD /auto-media/api/chat/models/{model_type}/releases/{release_id}/files/{file_id} | 查询文件元信息，所有状态均无响应正文 |
+| GET/HEAD https://data.inyuu.net/client-models/{release_id}/{file_id} | 模型文件公开直链，GET支持Range，HEAD无正文 |
 
 ## 1 公共类型、Header、路径与响应
 
@@ -64,16 +65,16 @@ post链接客户端确认写入修订（2026-11-24，用户确认，代码已接
 
 | 字段 | 类型 | 必填条件 | 含义及来源规则 |
 |---|---|---|---|
-| `Authorization` | 字符串 | 所有接口必填 | 当前登录用户的访问令牌，使用`Bearer <access_token>`格式。上游网关校验令牌并覆盖注入可信身份；本业务服务使用可信X-User-ID/X-Caller-Service，不重复解析登录Token。请求正文不能指定另一个用户替代该身份。模型目录、清单和每个分片请求也经过登录鉴权。 |
-| `X-Device-ID` | `ID` | 所有接口必填 | 客户端安装实例标识，由客户端生成并稳定保存。用于定位本设备的会话列表分页视图及请求诊断，不是用户ID或消息幂等键；服务端已读位置按当前用户与角色共享，不以设备ID隔离。 |
-| `X-Request-ID` | `ID` | 所有接口必填 | 本次HTTP调用的追踪ID，由调用方生成；同一业务请求重试时可以使用新的追踪ID。业务去重仍依赖message_id、mutation_id或reply_message_id。服务端将此值原样返回为公共字段request_id，用于关联单次HTTP请求和响应。 |
+| `Authorization` | 字符串 | 业务API必填，包括模型目录与清单 | 当前登录用户的访问令牌，使用`Bearer <access_token>`格式。上游网关校验令牌并覆盖注入可信身份；本业务服务使用可信X-User-ID/X-Caller-Service，不重复解析登录Token。 |
+| `X-Device-ID` | `ID` | 业务API客户端入口规范必填；云直链不发送 | 客户端安装实例标识，由客户端生成并稳定保存。用于本设备列表视图及诊断，不是用户ID或消息幂等键；账号已读位置不按设备隔离。 |
+| `X-Request-ID` | `ID` | 业务API必填；云直链不要求 | 本次HTTP调用追踪ID，由调用方生成；重试可以更换。业务去重仍依赖稳定业务ID；JSON响应原样返回为request_id。云CDN不保证回传业务追踪头。 |
 | `Content-Type` | 字符串 | 发送JSON请求正文时必填 | 固定为`application/json`。GET不发送请求正文。 |
 
-所有接口的每次请求都必须且仅携带一个合法的`X-Device-ID`，包括GET、HEAD、并发下载及每个Range/重试请求；缺失、重复、空值或不符合`ID`约束的值均返回HTTP 400 `INVALID_ARGUMENT`。设备ID由同一安装实例稳定复用，不随请求、分片或重试重新生成。
+模型目录和清单的业务请求沿用稳定的`X-Device-ID`，业务重试继续使用同一设备ID。云端直链的文件请求及响应规则见16.4及16.5。
 
 ### 1.3 公共路径参数
 
-全部接口统一使用前缀 `/auto-media/api/chat`，不提供旧前缀别名。路径参数由 URL 编码承载，解码后按下表校验。
+业务API统一使用前缀 `/auto-media/api/chat`，不提供旧前缀别名。第16节云端文件使用独立origin及`/client-models/...`路径。路径参数由URL编码承载，解码后按下表校验。
 
 | 字段 | 类型 | 必填条件 | 含义及来源规则 |
 |---|---|---|---|
@@ -81,7 +82,7 @@ post链接客户端确认写入修订（2026-11-24，用户确认，代码已接
 | `scope` | `Scope` | 路径包含该参数时必填 | `messages` 支持 recent/history/full/incremental 和消息删除，`memories` 仅开放 full/incremental 读取。 |
 | `mutation_id` | `ID` | 查询Mutation资源时必填 | 客户端首次持久化操作时生成的稳定操作ID。查询或重试使用原ID，不能为一次网络重试新建逻辑操作。 |
 | `task_id` | `ID` | 查询或取消多模态任务时必填 | 服务端创建任务后返回的资源ID。它不同于回复消息ID；查询任务不会另建回复消息。 |
-| `model_type` | 字符串枚举 | 模型版本及文件路径必填 | `chat`或`embedding`；与角色、用户、Scope无关。 |
+| `model_type` | 字符串枚举 | 模型版本清单路径必填 | `chat`或`embedding`；与角色、用户、Scope无关。 |
 | `release_id` | 非空字符串 | 模型版本及文件路径必填 | 服务端生成的`rel_`加32位小写hex；绑定一个不可变模型发布版本，不是version字符串或消息Epoch。 |
 | `file_id` | 非空字符串 | 模型文件路径必填 | 服务端生成的`f_`加32位小写hex，只在指定release中查找；不接受本地磁盘路径。 |
 
@@ -97,7 +98,7 @@ post链接客户端确认写入修订（2026-11-24，用户确认，代码已接
 
 V4两个同步读取入口成功均200，没有读取资源preparing/201/202/204。业务创建及任务仍按具体接口返回200/201/202；202不表示本地同步完成。所有HTTP JSON返回公共字段；嵌套RecordsPayload不重复HTTP公共字段。
 
-第16节模型目录与清单继续返回上述公共JSON字段。模型文件GET的200/206响应正文为原始字节，304与HEAD无正文；下载层原生412、416和其他传输层错误可能为空或错误页，不能要求解析为本节Error，具体见16.4和16.5。
+第16节模型目录与清单继续返回上述公共JSON字段。云直链所有HTTP状态均不要求业务request_id/server_time_ms或Error；模型文件GET的200/206正文为原始字节，304与HEAD无正文。下载层原生412、416和其他传输错误可能为空或错误页，不能按本节Error强行解析，见16.4和16.5。
 
 ### 1.5 Error
 
@@ -1891,9 +1892,9 @@ error.code/message/retryable/retry_after_ms及可选details沿用1。下表只�
 | 429 [RATE_LIMITED](#e32-rate_limited) / 503 [TEMPORARY_SERVER_ERROR](#e33-temporary_server_error) | 按出错阶段重试原POST/GET/batchCreate | 遵守retry_after_ms；候选已返回后不因暂时异常生成第二条回复。 |
 | 配置 / [POST_VECTOR_SCHEMA_INVALID](#e35-post_vector_schema_invalid)等直接HTTP诊断 | 修复服务后恢复原责任 | 配置异常本身不证明候选或上传结果。 |
 | [MULTIMODAL_INPUT_INVALID](#e12-multimodal_input_invalid) / [MULTIMODAL_INPUT_ALREADY_DECIDED](#e13-multimodal_input_already_decided)（旧message-v1） | 按原单消息合同恢复 | 只保留旧责任恢复，不要求v3先同步聊天或传来源列表。 |
-| 404 MODEL_RELEASE_NOT_FOUND | 核对model_type/release_id/file_id | 从未发布、未发布或目标文件不存在；不使用其他版本字节填补原文件。 |
-| 410 MODEL_RELEASE_GONE | 重新查询模型目录 | 指定旧版本正在手动清理或已清理，不能继续请求其缺失区间。 |
-| 503 MODEL_ARTIFACT_UNAVAILABLE | 保留已核验区间，按提示重试固定版本 | 仍可用版本的磁盘文件缺失/不可读等异常，由运维修复；handoff后的错误也可能只有HTTP状态或连接中断。 |
+| 404 MODEL_RELEASE_NOT_FOUND | 核对model_type和release_id | 业务清单的版本未知、尚未发布或类型不匹配。 |
+| 410 MODEL_RELEASE_GONE | 重新查询模型目录 | 请求清单的版本正在清理或已清理。云对象状态另以云端HTTP响应为准。 |
+| 503 MODEL_ARTIFACT_UNAVAILABLE | 保留已核验区间，按提示重试固定版本 | 模型目录或清单暂不可用。云直链失败以原HTTP状态或连接错误判断。 |
 | 200 / 206 模型文件 | 按响应的完整文件或Content-Range解释字节 | 正文为二进制，无JSON公共字段；200不代表原Range得到满足。 |
 | 304 模型文件 | 使用满足条件的既有文件表示 | 无文件正文，不代表下载了新分片；目录和清单API不使用304。 |
 | 412 模型文件 | 核对文件HTTP前置条件 | If-Match或If-Unmodified-Since未满足；下载层原生响应不保证JSON错误码，HEAD无正文。 |
@@ -3434,15 +3435,17 @@ Content-Type: application/json
 
 ## 16 客户端模型发布与下载
 
-本节为模型查询、文件清单与下载接口合同，更新于2026-11-26；代码已接入，目标部署启用后可联调。
+本节更新于2026-12-01，适用于完成云端切换后的模型交付。目录和清单使用业务API，模型文件统一从云端下载。
 
 ### 16.1 接口概览与公共约定
 
 `chat`与`embedding`独立查询当前版本，所有用户在同一平台获得相同结果。`platform`只接受`ios`、`android`；同一清单的`platforms`可以同时包含两端。当前版本以目录接口为准，使用返回的`release_id`与本地已安装版本的`release_id`判等检测更新，详见16.2.1；`version`只展示及判等，不按字符串、数字或语义版本推断更新顺序。
 
-全部请求携带当前用户的`Authorization: Bearer <access_token>`、`X-Device-ID`和`X-Request-ID`，不需要`role_id`。模型目录、固定版本清单、文件GET/HEAD以及每个并发、Range、断点续传和重试请求均必填`X-Device-ID`，同一安装实例沿用稳定设备ID；每次请求都需要同样的登录鉴权。
+模型目录与固定版本清单请求业务API，携带公共登录、设备和追踪头，无需`role_id`。文件清单的`download_url`唯一格式为根相对路径`/client-models/{release_id}/{file_id}`。App校验路径中的两个ID与清单一致，再与固定下载origin `https://data.inyuu.net` 拼接。路径无主机名、查询参数、片段或凭据。拼接后的公开直链无过期时间，GET、HEAD、并发Range和重试均省略业务登录及身份头。
 
-固定版本清单及文件URL绑定不可变`release_id`，相同URL的字节、路径和校验值不变。目录出现新版后，仍可通过原URL读取尚未删除的旧版，不重定向到新版。已删除或清理中的旧版本返回410，原身份不复用。清理期间，先前成功的HEAD不保证后续GET仍成功，在途传输也可能收到原生404或连接异常；旧URL不会改为返回新版字节。
+固定版本清单以`release_id`为标识，对应的文件字节、`file_id`、`path`、大小和校验值保持一致。若客户端已有切换前缓存的清单，先重新请求同一`manifest_url`取得云端地址。续传时可保留文件身份、分块边界和哈希一致的已校验分块，后续Range使用刷新后的地址。`ETag`、`Last-Modified`和`If-Range`等HTTP校验条件按下载URL管理。已安装且可用的同一`release_id`可以继续使用。
+
+版本清理后，业务清单可以返回410。云文件状态以云端HTTP响应为准，云对象删除后可能返回原生404或403。每次GET根据该次响应和实际字节进行校验，续传始终使用同一固定版本的文件。
 
 ### 16.2 查询指定平台当前发布模型
 
@@ -3535,7 +3538,7 @@ X-Request-ID: req_models_1
 | chunks[].end | 非负ByteCount | 是 | 结束字节偏移，包含该位置；使用精确JSON整数，满足`0 <= start <= end < files[].size_bytes`。 |
 | chunks[].size_bytes | 正ByteCount | 是 | 本块字节数，恰为`end-start+1`；末块允许小于chunk_size_bytes。 |
 | chunks[].sha256 | 64位小写hex字符串 | 是 | 仅本块原始文件字节的SHA-256，覆盖包含式区间`[start,end]`。 |
-| download_url | string | 是 | 同源根相对固定版本文件路径：`/auto-media/api/chat/models/{model_type}/releases/{release_id}/files/{file_id}`；无query、fragment或登录凭据。 |
+| download_url | string | 是 | 唯一格式为`/client-models/{release_id}/{file_id}`。与App配置的`https://data.inyuu.net`拼接成无过期时间的公开直链。无查询参数、片段或凭据。 |
 
 `chunks[]`中的start和end均包含，对应原始文件字节区间`[start,end]`，与HTTP Range边界一致。非空文件的首项start为0，相邻两项满足前一项end加1等于后一项start，最后一项end等于文件size_bytes减1，完整覆盖文件且不重叠。设S为chunk_size_bytes、N为文件size_bytes，第i项从0计数，`index=i`、`start=i*S`、`end=min((i+1)*S,N)-1`、`size_bytes=end-start+1`；除末块外本块size_bytes均为S，末块可不足S。采用默认32MiB时，足够大的文件首块为start=0、end=33554431、size_bytes=33554432。
 
@@ -3584,7 +3587,7 @@ X-Request-ID: req_models_1
             "sha256": "2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6"
           }
         ],
-        "download_url": "/auto-media/api/chat/models/embedding/releases/rel_11111111111141118111111111111111/files/f_22222222222242228222222222222222"
+        "download_url": "/client-models/rel_11111111111141118111111111111111/f_22222222222242228222222222222222"
       }
     ]
   }
@@ -3593,13 +3596,14 @@ X-Request-ID: req_models_1
 
 ### 16.4 固定文件GET、HEAD与Range
 
-`GET|HEAD /auto-media/api/chat/models/{model_type}/releases/{release_id}/files/{file_id}`。不接受query参数或请求正文。目录与清单响应为JSON，文件GET成功响应为原始文件字节。
+文件请求的目标为`https://data.inyuu.net`加上清单中的`download_url`，使用GET或HEAD。请求无正文，URL无查询参数。文件GET成功时返回原始字节，HEAD返回文件元信息。
 
 | 请求Header | 是否必填 | 规则 |
 |---|---|---|
-| Authorization、X-Device-ID、X-Request-ID | 是 | 每个GET/HEAD、并发Range及重试请求都携带；规则见1.2。 |
-| Range | 否 | GET支持一个连续`bytes`区间，例如`bytes=0-33554431`、`bytes=33554432-`或`bytes=-1024`；拒绝多区间、重复Range头和非法语法，返回400 INVALID_ARGUMENT。没有Range则取完整文件。 |
-| If-Range | 否 | 与GET Range一起使用；建议使用此前同一固定文件返回的强ETag。也支持满足标准比较规则的Last-Modified日期。条件不满足、弱ETag或不能匹配时忽略Range，发送完整200。HEAD忽略Range和If-Range。 |
+| Authorization、X-User-ID、X-Caller-Service、X-Device-ID | 不发送 | 文件地址为公开云直链。业务身份及设备头用于目录和清单请求。 |
+| Accept-Encoding | 建议显式identity | 读取原始文件字节，不能用压缩或转换后的字节对照清单偏移/SHA。 |
+| Range | 分片时必填 | 每次使用一个连续bytes区间，例如`bytes=0-33554431`。云CDN对合法可满足的Range返回准确的206。非法格式和多区间的处理以云端HTTP响应为准。无Range通常返回完整200，调用方需考虑实际文件大小。 |
+| If-Range | 否 | 与GET Range一起使用。建议使用此前从同一下载URL取得的强ETag，也支持满足标准比较规则的Last-Modified日期。条件不满足、弱ETag或不能匹配时忽略Range，发送完整200。HEAD忽略Range和If-Range。 |
 | If-None-Match、If-Modified-Since | 否 | 文件GET/HEAD遵循标准条件请求；条件满足时可返回304，不发送文件正文。普通前置条件先于Range处理，不将304解释为某个分片已下载。目录/清单JSON入口不使用这些条件头。 |
 | If-Match、If-Unmodified-Since | 否 | 文件GET/HEAD遵循标准前置条件比较；条件不满足时返回412，不发送模型文件内容。HEAD的412也无正文；GET的412可为空或HTTP错误页，不保证JSON错误对象。 |
 
@@ -3610,21 +3614,20 @@ X-Request-ID: req_models_1
 | 200 GET | 完整文件；包括未发送Range或If-Range未满足 | 原始N字节；`Content-Length: N`，没有Content-Range。 |
 | 206 GET | 单区间[a,b]，满足0≤a≤b<N | 原始区间字节；`Content-Range: bytes a-b/N`，`Content-Length: b-a+1`。 |
 | 200 HEAD | 无条件文件元信息查询成功 | 无正文；Content-Length为完整N，空文件为0；忽略Range/If-Range。 |
-| 304 GET/HEAD | 对文件的普通条件请求满足缓存验证条件 | 无正文；携带适用的ETag、Last-Modified、Cache-Control、X-Request-ID。 |
+| 304 GET/HEAD | 对文件的普通条件请求满足缓存验证条件 | 无正文，使用云CDN返回的ETag、Last-Modified及缓存头。 |
 | 412 GET/HEAD | If-Match或If-Unmodified-Since等普通前置条件不满足 | 不发送模型文件内容；GET正文可能为空或HTTP错误页，HEAD无正文，不保证JSON。 |
 | 416 GET | Range语法合法但不能满足，且没有被前置条件或If-Range忽略；空文件也可返回此状态 | `Content-Range: bytes */N`，空文件为`bytes */0`；正文可能为空或HTTP错误页，不保证JSON。 |
 
-文件200/206以及成功HEAD提供`Content-Type: application/octet-stream`、强`ETag`、`Last-Modified`、`X-Request-ID`，以及`Cache-Control: private, no-store, no-transform`。非空文件200/206及成功HEAD还提供`Accept-Ranges: bytes`；空文件GET不保证此头。响应没有Content-Encoding，Range与清单校验值均针对原始文件字节。ETag用于HTTP条件比较，不能当作文件SHA-256，也不能用于不同URL之间的内容等价判定；内容校验依清单SHA-256。所有HEAD响应状态都无正文，包括鉴权失败和文件不存在。
+云文件按原始identity字节核对Content-Length、Content-Range和SHA-256。ETag、Last-Modified、Accept-Ranges及缓存头以实际云存储/CDN的响应为准。ETag用于HTTP条件比较，文件完整性依据清单的块及整文件SHA-256确认。所有HEAD响应均无正文。
 
 分片并发指对同一固定文件发起多个单区间HTTP请求，各请求可以独立重试；断点续传可继续请求缺失的字节范围。每次请求的字节范围以本次响应状态和Content-Range为准，不能将If-Range失败后的完整200正文当作原区间直接拼接。清单中的并发数只是建议，实际并发过多可收到HTTP429，按响应等待建议重试。HTTP规则依据[RFC 9110 Range请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests)和[If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-range)。
 
 以下继续使用3字节`abc`合成夹具。ETag和日期仅作HTTP字段示例，不是真实部署承诺的ETag格式。
 
 ```http
-GET /auto-media/api/chat/models/embedding/releases/rel_11111111111141118111111111111111/files/f_22222222222242228222222222222222
-Authorization: Bearer <access_token>
-X-Device-ID: device_1
-X-Request-ID: req_range_1
+GET /client-models/rel_11111111111141118111111111111111/f_22222222222242228222222222222222 HTTP/1.1
+Host: data.inyuu.net
+Accept-Encoding: identity
 Range: bytes=0-1
 If-Range: "fixture-etag-1"
 
@@ -3635,8 +3638,6 @@ Content-Range: bytes 0-1/3
 Accept-Ranges: bytes
 ETag: "fixture-etag-1"
 Last-Modified: Wed, 25 Nov 2026 00:00:00 GMT
-Cache-Control: private, no-store, no-transform
-X-Request-ID: req_range_1
 
 ab
 ```
@@ -3647,20 +3648,20 @@ ab
 
 | HTTP / error.code | retryable | 适用条件与处理 |
 |---|---|---|
-| 400 INVALID_ARGUMENT | false | X-Device-ID缺失/重复/非法、platform缺失/非法/重复、未知query参数、非法model_type或ID格式、GET/HEAD携带正文、Range语法非法/多区间/重复头。修正请求，不用错误参数重试。 |
-| 401/403 公共身份/入口错误 | 按公共合同 | 模型文件也需要有效登录身份，不能改用内部静态路径绕过。HEAD没有JSON正文。 |
-| 404 MODEL_RELEASE_NOT_FOUND | false | 版本未曾发布、尚未发布，或指定release下不存在file_id；合法但不匹配的model_type/release也视为未找到。重新核对目录和固定清单。 |
-| 410 MODEL_RELEASE_GONE | false | 指定旧版本已删除或清理中。重新查询当前目录，不把新版区间拼到旧版文件。 |
-| 503 MODEL_ARTIFACT_UNAVAILABLE | true | 模型接口或指定文件暂不可用。保留固定版本身份并按retry_after_ms重试，不改成读取其他版本。 |
+| 400 INVALID_ARGUMENT | false | 业务目录或清单的参数、公共头或ID校验失败。 |
+| 401/403 公共身份/入口错误 | 按公共合同 | 业务目录或清单的登录或可信入口失败。 |
+| 404 MODEL_RELEASE_NOT_FOUND | false | 清单请求中的版本未知、尚未发布或类型不匹配。 |
+| 410 MODEL_RELEASE_GONE | false | 清单请求中的版本已清理或正在清理。云对象状态以云端HTTP响应为准。 |
+| 503 MODEL_ARTIFACT_UNAVAILABLE | true | 业务目录或清单暂不可用。保留固定版本身份，按`retry_after_ms`重试。 |
 | 429 RATE_LIMITED | true | 业务API限流时返回公共JSON错误及等待建议。下载连接层也可能只有HTTP429和适用的Retry-After，不能强求error对象。 |
 | 503 TEMPORARY_SERVER_ERROR | true | 元数据读取等服务依赖暂时失败；不能将该失败解释为空目录或模型版本不存在。 |
 | 412，无保证的error.code | 不提供JSON标志 | If-Match或If-Unmodified-Since等前置条件未满足；没有模型文件内容，GET可为空或错误页，HEAD无正文。 |
 | 416，无保证的error.code | 不提供JSON标志 | 区间不可满足，空文件也可返回此状态；依据Content-Range核对文件大小与Range，正文可能为空或错误页。 |
-| 原生403、404、429或5xx；连接中断 | 不提供JSON标志 | 文件传输中可能出现非JSON错误或中断。不能伪造MODEL_RELEASE_GONE等业务码；按状态、已知版本和实际收到的字节判断本次传输结果。 |
+| 云CDN或下载层原生403、404、429、5xx；连接中断 | 不提供JSON标志 | 云直链所有错误均可能是原生HTTP/错误页。按状态、固定版本及实际字节判断，不伪造业务code，不把文件404解释为目录已切换或未登录。 |
 
-业务API在发文件前拒绝GET时返回公共JSON Error；文件传输开始后的错误或连接中断不保证有JSON错误响应。固定版本清理期间，即使先前HEAD成功，后续GET仍可能失败。
+业务目录及清单的错误使用公共JSON Error。云文件直链的结果按CDN的HTTP状态和响应头处理。分块下载以完整收到并通过该块SHA-256校验为准。
 
-以下三份响应均为协议示例，并非真实模型已发布或已清理的记录。请求分别为指定fixture版本的清单GET，及其文件GET；都携带合法公共身份、X-Device-ID: device_1与对应X-Request-ID。文件请求未发送Range。
+下列JSON为业务清单GET的错误示例。
 
 版本尚未发布，清单GET返回HTTP404：
 
@@ -3670,7 +3671,7 @@ ab
   "server_time_ms": 1795564803000,
   "error": {
     "code": "MODEL_RELEASE_NOT_FOUND",
-    "message": "Model release was not found",
+    "message": "MODEL_RELEASE_NOT_FOUND",
     "retryable": false,
     "retry_after_ms": 0,
     "details": {
@@ -3681,7 +3682,7 @@ ab
 }
 ```
 
-版本已手动清理，文件GET返回HTTP410：
+版本已手动清理，清单GET返回HTTP410：
 
 ```json
 {
@@ -3689,19 +3690,18 @@ ab
   "server_time_ms": 1795564804000,
   "error": {
     "code": "MODEL_RELEASE_GONE",
-    "message": "Model release is being removed or has been removed",
+    "message": "MODEL_RELEASE_GONE",
     "retryable": false,
     "retry_after_ms": 0,
     "details": {
       "model_type": "embedding",
-      "release_id": "rel_11111111111141118111111111111111",
-      "file_id": "f_22222222222242228222222222222222"
+      "release_id": "rel_11111111111141118111111111111111"
     }
   }
 }
 ```
 
-指定版本文件暂不可用，文件GET返回HTTP503：
+指定版本清单暂不可用，清单GET返回HTTP503：
 
 ```json
 {
@@ -3709,13 +3709,12 @@ ab
   "server_time_ms": 1795564805000,
   "error": {
     "code": "MODEL_ARTIFACT_UNAVAILABLE",
-    "message": "Published model file is temporarily unavailable",
+    "message": "Published model files are temporarily unavailable",
     "retryable": true,
     "retry_after_ms": 1000,
     "details": {
       "model_type": "embedding",
-      "release_id": "rel_11111111111141118111111111111111",
-      "file_id": "f_22222222222242228222222222222222"
+      "release_id": "rel_11111111111141118111111111111111"
     }
   }
 }
