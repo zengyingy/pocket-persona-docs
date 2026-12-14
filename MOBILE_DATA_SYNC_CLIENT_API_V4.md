@@ -1,8 +1,8 @@
 # V4 客户端接口文档
 
-适用于移动端接入。通用同步协议见[移动端数据同步接口设计 V4](MOBILE_DATA_SYNC_DESIGN_V4.md)。长期记忆采用[长期记忆设计](CHAT_MEMORY_DESIGN_FINAL.md)定义的 `memories` Scope。网红人设采用[网红资料同步设计](ROLE_PROFILE_SYNC_DESIGN.md)，通过消息创建回包交付。更新于 2026-12-01。
+适用于移动端接入。通用同步协议见[移动端数据同步接口设计 V4](MOBILE_DATA_SYNC_DESIGN_V4.md)，账号已读与未读汇总以本文第3节为准。长期记忆采用[长期记忆设计](CHAT_MEMORY_DESIGN_FINAL.md)定义的 `memories` Scope。网红人设采用[网红资料同步设计](ROLE_PROFILE_SYNC_DESIGN.md)，通过消息创建回包交付。更新于 2026-12-08。
 
-账号已读与未读汇总修订（2026-11-27，代码已接入、尚未部署）：新增 `PUT /auto-media/api/chat/roles/{role_id}/read-position` 和只读的 `POST /auto-media/api/chat/threads/summary`。会话列表按有效本地位置、服务端当前Epoch已读位置、0的顺序选择计数基准，先计算本次未读数，再单调推进本页实际返回会话的服务端已读位置；新增 `server_read_through_object_seq` 区分保存后位置与计数前基准。本修订覆盖旧的“未读无状态、各设备已读互不恢复”接口约定，详见第3节；接口代码及离线测试已接入，目标环境部署后方可调用新合同。
+账号已读与未读汇总修订（2026-12-08更新）。`PUT /auto-media/api/chat/roles/{role_id}/read-position` 用于上报已读位置，`POST /auto-media/api/chat/threads/summary` 用于只读汇总。会话列表和未读汇总以当前Epoch的有效本地位置和服务端已读位置的最大值为计数基准，两者都缺失时用0。会话列表仅为本页实际返回的会话保存请求中更大的有效本地位置。`unread_basis_object_seq` 返回计数基准，`server_read_through_object_seq` 返回保存后位置。接口及部署说明见第3节。
 
 模型接口修订（2026-11-25确认，2026-11-26更新，代码已接入、尚未部署）：第16节规定 `chat`、`embedding` 模型查询、固定版本文件清单及并发Range下载/断点续传接口，支持iOS/Android。本次客户端embedding与服务端记忆模型独立，消息/记忆同步接口仍不携带模型协商字段，边界见第11节。
 
@@ -24,7 +24,7 @@ post链接客户端确认写入修订（2026-11-24，用户确认，代码已接
 
 | 方法与路径 | 用途 |
 |---|---|
-| POST /auto-media/api/chat/threads/query | 会话列表、展示资料、最新消息及按选定基准计算的未读数；同时推进本页实际返回会话的服务端已读位置 |
+| POST /auto-media/api/chat/threads/query | 返回会话列表、展示资料、最新消息及未读数，并保存本页返回会话显式提交的更大已读位置 |
 | PUT /auto-media/api/chat/roles/{role_id}/read-position | 上报当前messages Epoch的已读前缀，只前进并返回保存后位置 |
 | POST /auto-media/api/chat/threads/summary | 只读查询所有角色未读总数及是否存在任一有效消息，不推进已读 |
 | GET /auto-media/api/chat/roles/{role_id}/sync-state | 可选轻量探测，不是同步读取前置步骤 |
@@ -142,7 +142,7 @@ delete仅返回`object_id`、`sync_seq`、`operation`，不返回旧正文、向
 | `sender_id` | `ID` | 必填 | user时必须等于认证用户ID，role时必须等于当前会话`role_id`。由生成端提供、服务端按权限及发送者类型校验。 |
 | `origin` | 字符串枚举 | 必填 | 服务端确认的生成来源：普通user为client_user、普通role为client_llm；亲密度主动消息为server_llm；通过任务绑定校验后经batchCreate提交的post回复为server_multimodal。客户端不能上传origin，也不能凭一个自造proactive_context选择服务端来源。 |
 | `reply_to_message_id` | `ID`或`null` | 字段必填，可为null | 新客户端user/role消息、亲密度主动消息及client-commit-v3的post回复均为null；未同步content没有明确消息ID，服务端不猜测最近用户消息。旧message-v1已记录的明确关联保留，不改写历史消息；客户端创建请求不传该字段。 |
-| `proactive_context` | `ProactiveContextV1`或`null` | 已确认下行必填，可为null；post候选上传时必填非null | 亲密度或post引用信息，见2.2.1。普通消息及外层object_seq="1"的亲密度升级消息下行为null，其余亲密度消息为含theme_key的完整七字段结构；post保持原五字段结构。客户端只可在batchCreate中原样回传已绑定任务的post分支，不能自造或上传亲密度分支。 |
+| `proactive_context` | `ProactiveContextV1`或`null` | 已确认下行必填，可为null；post候选上传时必填非null | 亲密度或post引用信息，见2.2.1。普通消息、无卡亲密度消息及首条有卡亲密度消息下行为`null`。非首条有卡亲密度消息返回含`theme_key`的完整七字段结构，post保持五字段结构。客户端只可在batchCreate中原样回传已绑定任务的post分支，不能自造或上传亲密度分支。 |
 | `message_type` | 字符串枚举 | 必填 | 协议枚举为`text`、`image`、`audio`、`video`或`mixed`，必须与body一致；当前`post_link`回复固定为`text`，不会复制post媒体到聊天附件。 |
 | `body` | 对象，见2.3 | 必填 | 文本及媒体附件的完整内容容器。至少有非空文本或一个有效附件。 |
 | `created_at_ms` | `TimestampMs` | 必填 | 生成端确定的展示时间。client-commit-v3 post回复使用服务端候选冻结的generated_at_ms，上传原样携带；server_created_at_ms是实际入库时间，两者可不同。亲密度仍按正式发布时间规则；重试时间不变，排序用object_seq。 |
@@ -182,19 +182,19 @@ client-commit-v3正式post回复满足sender_type=role、sender_id=role_id、ori
 
 `trigger_type`表示触发原因，`link_type`表示关联内容的链接类型。以下关于等级、卡片、串行和无限请求重试的规则只适用于`intimacy_level_up`；post链接任务遵循第12节的有限重试和有效期。
 
-亲密度主动消息满足`sender_type="role"`、`sender_id=role_id`、`origin="server_llm"`、`reply_to_message_id=null`、`message_type="text"`。有效亲密度消息在服务端数据库中保存完整七字段触发信息，并先校验完整存储记录，再按下述规则组装下行；客户端不能因origin=server_llm而把proactive_context=null判为非法。消息语言使用生成时冻结的网红`default_language`；生成结合角色人设、卡片文案和最近聊天，不召回长期记忆。theme_key仅作为冻结的卡片展示元数据，不进入模型Prompt。
+亲密度主动消息满足`sender_type="role"`、`sender_id=role_id`、`origin="server_llm"`、`reply_to_message_id=null`、`message_type="text"`。有卡亲密度消息在服务端保存完整七字段触发信息，下行前先校验存储记录。无卡亲密度消息存储及下行的`proactive_context`均为`null`。消息语言使用生成时冻结的网红`default_language`。生成结合角色人设、最近聊天和可用的卡片文案，不召回长期记忆。theme_key仅作为冻结的卡片展示元数据，不进入模型Prompt。
 
-首条判断严格取当前用户×角色messages正式创建顺序的外层object_seq：只有object_seq="1"且原proactive_context.trigger_type="intimacy_level_up"时，下行proactive_context=null，字段不省略；首次接受当前等级后的补发同样适用，不限于LV2。object_seq>1的亲密度消息返回完整七字段结构。首条被删除后不会将下一条可见消息改判为首条；普通消息及post消息不因object_seq="1"改变原有上下文规则。此规则只控制卡片展示，正文、消息身份、创建与同步序号、会话预览、未读计数和记忆处理均沿用原规则。
+首条以当前`(user_id, role_id)`的messages Epoch中正式分配的`object_seq="1"`为准。有卡亲密度消息在首条时下行`proactive_context=null`，其余序号返回完整七字段结构。首次接受当前等级后的补发也按此规则处理，适用于所有等级。无卡亲密度消息在任意序号下均返回`proactive_context=null`。删除首条后，后续消息保留原序号。普通消息下行`proactive_context=null`，post下行完整五字段结构。会话列表预览规则见2.7。
 
-查询卡片源时，theme_key缺失、null、非字符串、空字符串或纯空白字符串均按CARD_NOT_READY处理，沿用既有有限卡片业务重试；不能填空值、用其他字段替代或跳过该校验。非null的亲密度下行分支必须完整通过七字段校验，客户端不能补造theme_key或合成上下文。
+用于有卡亲密度消息的`theme_key`必须是含非空白字符的字符串。生成前查到的源任务主题缺失或不合法时，服务端选择无卡分支。非`null`的亲密度下行分支必须完整通过七字段校验，客户端不能补造`theme_key`或合成上下文。
 
 每个用户与网红的组合，每个等级最多发送一次；首次接入已为LV5时只补发LV5，随后从LV5升到LV8时依次补发LV6、LV7、LV8。同一组合先完成低等级消息生成与正式发布，才生成高等级消息；在同一messages Epoch内，低等级已发送消息的`object_seq`严格小于高等级，`created_at_ms`和`server_created_at_ms`也严格递增。不同`(user_id, role_id)`组合可以并行；同一用户与不同网红也属于不同组合。
 
-低等级等待重试期间，高等级继续等待。卡片异常或模型成功返回后内容解析、结构校验失败会消耗重试次数；耗尽后该等级永久跳过，其后等级继续处理。模型请求失败不消耗次数并持续退避重试，不能把成功返回的无效内容归类为请求失败。消息提交到业务数据库即视为已发送，不设置发送有效期；删除消息不会重新触发该等级。`link_type`、`theme_key`、`moment_id`、`card_id`和触发等级保留发布时信息，卡片后续撤回或更新不改写旧消息。具体失败分类、次数及恢复规则见服务端完整设计。
+低等级等待重试期间，高等级继续等待。模型成功返回后内容解析或结构校验失败会消耗重试次数；耗尽后该等级永久跳过，其后等级继续处理。模型请求失败不消耗次数并持续退避重试，不能把成功返回的无效内容归类为请求失败。消息提交到业务数据库即视为已发送，不设置发送有效期；删除消息不会重新触发该等级。`link_type`、`theme_key`、`moment_id`、`card_id`和触发等级保留发布时信息，卡片后续撤回或更新不改写旧消息。具体失败分类、次数及恢复规则见服务端完整设计。
 
 post在客户端收到generated后按业务已发布处理；batchCreate负责正式同步入库，成功后才将服务端去重状态转sent，按用户、角色、post永久去重。generated阶段持续保留占用，后续取消、post/Memory失效、占用变化或未上传时长均不撤销原候选的同步资格；占用异常可在正式上传事务内按固定task/post绑定修复。内部目标messages Epoch/G变化的会话重置边界另见12.5。删除已提交回复、清理墓碑或切换Epoch不允许再次链接已sent的post。
 
-本字段随完整消息一同保存。messages的recent/history/full/incremental区间、read-batches的`inline_result.records[]`和`messages:batchGet`对同一消息应用相同下行规则，首条亲密度消息均返回null，其他亲密度消息均返回完整七字段结构。客户端应用有效权威记录时完整替换上下文，收到null须清除该消息原有的卡片展示状态；不能将null当作字段缺省而保留旧卡片，也不能依据origin、当前等级或后续消息合成上下文。删除墓碑仍严格只有`object_id`、`sync_seq`、`operation`，不携带本结构。`latest_message`继续只提供预览字段，不能据其推断触发信息。客户端messages:batchCreate仅能按任务绑定原样回传post的proactive_context，不能上传origin或自造亲密度分支。proactive_context不是metadata.context_provenance，不代替生成来源声明。
+本字段随完整消息一同保存。messages的recent/history/full/incremental区间、read-batches的`inline_result.records[]`和`messages:batchGet`对同一消息应用相同的下行规则。首条有卡亲密度消息和所有无卡亲密度消息均返回`proactive_context=null`，非首条有卡亲密度消息返回完整七字段结构。客户端应用有效权威记录时完整替换上下文，收到null须清除该消息原有的卡片展示状态；不能将null当作字段缺省而保留旧卡片，也不能依据origin、当前等级或后续消息合成上下文。删除墓碑仍严格只有`object_id`、`sync_seq`、`operation`，不携带本结构。`latest_message`可按2.7提供仅供列表展示的`link_type`。完整触发信息及跳转目标从相应的完整消息读取。客户端messages:batchCreate仅能按任务绑定原样回传post的proactive_context，不能上传origin或自造亲密度分支。proactive_context不是metadata.context_provenance，不代替生成来源声明。
 
 ### 2.3 MessageBody与Attachment
 
@@ -261,7 +261,7 @@ post在客户端收到generated后按业务已发布处理；batchCreate负责�
 
 ### 2.7 LatestMessage：会话列表预览
 
-列表项的`latest_message`仅用于预览。没有有效消息时整个字段为null；存在时使用以下固定六个字段，不替代完整MessageContent或完整区间读取。
+列表项的`latest_message`仅用于预览。没有有效消息时返回`null`。有有效消息时返回以下六个必填字段及按条件出现的`link_type`。
 
 | 字段 | 类型 | 必填条件 | 含义及来源规则 |
 |---|---|---|---|
@@ -271,8 +271,11 @@ post在客户端收到generated后按业务已发布处理；batchCreate负责�
 | `message_type` | 字符串枚举 | latest_message非null时必填 | 最新消息的类型：`text`、`image`、`audio`、`video`或`mixed`。 |
 | `preview` | 字符串 | latest_message非null时必填 | 服务端生成的列表展示摘要；可为截断文本或媒体展示说明。不是完整消息正文，不能凭它建立本地权威消息或推进已读/cursor。 |
 | `created_at_ms` | `TimestampMs` | latest_message非null时必填 | 该最新有效消息原始的 `MessageContent.created_at_ms`，为非负JSON整数；不是 `server_created_at_ms`、会话创建时间或本次响应时间。 |
+| `link_type` | 字符串枚举 | 条件返回 | 有卡亲密度消息在`object_seq>1`时返回`intimacy_card`。已正式写入的post消息返回`post`，包括`object_seq=1`。普通消息、无卡亲密度消息及首条有卡亲密度消息均省略字段。 |
 
-最新有效消息按当前messages Epoch内最大的有效 `object_seq` 选择，不按 `created_at_ms` 最大值选择；删除尾部消息后，其预览和创建时间一起回退到更早的有效消息。列表仍按服务端最后活动时间降序、role_id二进制升序排列，不按新展示时间重排。`LatestMessage`不额外包含`object_seq`、完整body或向量。最新消息ID不变也可能发生旧消息删除，变化检查仍须读取Scope的sync_seq提示。
+最新有效消息按当前messages Epoch内最大的有效 `object_seq` 选择，不按 `created_at_ms` 最大值选择；删除尾部消息后，服务端以回退后的最新有效消息重新生成整个预览，包括`created_at_ms`和可选的`link_type`。列表仍按服务端最后活动时间降序、role_id二进制升序排列，不按新展示时间重排。`LatestMessage`不额外包含`object_seq`、完整body或向量。最新消息ID不变也可能发生旧消息删除，变化检查仍须读取Scope的sync_seq提示。
+
+首条消息按该`(user_id, role_id)`在当前messages Epoch中正式分配的`object_seq="1"`判断。删除这条消息后，后续消息保留各自的创建序号。`link_type`只用于会话列表展示。客户端可从完整`MessageContent.proactive_context`读取跳转所需的信息，继续按2.2.1处理消息详情。
 
 ### 2.8 不透明业务对象的边界
 
@@ -295,7 +298,7 @@ RecordsPayload是records:query响应剔除request_id和server_time_ms后的记�
 
 ## 3 会话列表、已读位置与未读汇总
 
-会话列表查询使用 `POST /auto-media/api/chat/threads/query`。第1节Header和公共JSON响应字段适用于本节及后续全部接口，不在每个表重复列出。本节2026-11-27新增及修订的账号已读规则已接入代码；客户端须在目标环境完成部署后切换。`[]`表示数组中每一项的路径；引用一个共享结构时，该结构的每个内部字段见2。
+会话列表查询使用 `POST /auto-media/api/chat/threads/query`。第1节Header和公共JSON响应字段适用于本节及后续全部接口，不在每个表重复列出。本节的账号已读规则已接入代码，客户端须在目标环境完成部署后切换。`[]`表示数组中每一项的路径，引用共享结构时，其内部字段见第2节。
 
 请求字段：
 
@@ -303,10 +306,10 @@ RecordsPayload是records:query响应剔除request_id和server_time_ms后的记�
 |---|---|---|---|
 | `page_size` | Count | 可省略，默认20；1～100 | 本页从固定会话集合中取出的ID片段大小，不是每个会话的消息条数。缺失数据过滤后不补齐，实际返回数可以更少。分页过程中保持不变。 |
 | `page_token` | PageToken | 首次省略或null；续页必填 | 服务端上一次返回的next_page_token，绑定本轮固定线程ID集合和顺序。已签发的标识或其绑定集合过期、被回收时返回410 PAGE_TOKEN_EXPIRED；格式错误、被篡改或与分页参数不匹配时返回400 INVALID_ARGUMENT。 |
-| `local_read_positions` | 对象数组 | 可省略，默认[]；不可为null | 本设备各会话已读位置。可以携带多于本页的会话；同一role_id最多一项。当前Epoch的有效本地位置优先，即使小于服务端位置；没有有效对应项时使用服务端当前Epoch的位置，再无则用0。 |
+| `local_read_positions` | 对象数组 | 可省略，默认[]；不可为null | 本设备各会话已读位置。可以携带多于本页的会话，同一role_id最多一项。计数基准取当前Epoch的有效本地位置和服务端已读位置的最大值，缺失位置按0处理。 |
 | `local_read_positions[].role_id` | ID | 每项必填 | 本条阅读位置属于哪个网红会话，不是当前消息发送者。 |
 | `local_read_positions[].messages_sync_epoch` | OpaqueString或null | 每项必填；未知为null | 阅读位置所属的messages代次。为null或与当前代次不同时忽略本地位置，改用服务端当前Epoch位置或0，并返回reset_read_position=true；有效当前Epoch本地位置则为false。 |
-| `local_read_positions[].read_through_object_seq` | UInt64String | 每项必填，允许"0" | 用户已确认阅读的object_seq前缀，不是最大缓存消息、不等于sync_seq。当前Epoch下不得超过current_object_seq。没有本机阅读状态时应省略该角色项或将其Epoch传null；当前Epoch下显式传"0"会按0计数，优先于服务端位置。 |
+| `local_read_positions[].read_through_object_seq` | UInt64String | 每项必填，允许"0" | 用户已确认阅读的object_seq前缀，不是最大缓存消息、不等于sync_seq。当前Epoch下不得超过current_object_seq。没有本机阅读状态时应省略该角色项或将其Epoch传null。当前Epoch下显式传"0"时，以服务端当前Epoch位置或0计数，reset_read_position为false。 |
 
 响应字段：
 
@@ -322,22 +325,24 @@ RecordsPayload是records:query响应剔除request_id和server_time_ms后的记�
 | `threads[].thread_revision` | UInt64String | 必填 | 当前服务端会话内容/预览版本。同messages Epoch内比较，不代表用户阅读进度，也不覆盖独立亲密度或外部角色展示资料的变化。 |
 | `threads[].messages_sync_epoch` | OpaqueString | 必填 | 本条会话及其消息序号所属代次，供缓存和本地阅读状态匹配。 |
 | `threads[].current_object_seq` | UInt64String | 必填 | 已分配过的最大消息创建序号。删除不回退，也不等于最新有效消息序号。 |
-| `threads[].unread_basis_object_seq` | UInt64String | 必填 | 推进服务端已读位置前，本次实际计数基准：有效本地位置优先，否则为服务端当前Epoch位置，两者皆无才为"0"。 |
-| `threads[].server_read_through_object_seq` | UInt64String | 必填 | 本次查询保存后的服务端已读前缀，按下述规则只前进；可能大于本次计数基准，不代表本设备已经阅读或同步到此位置。 |
+| `threads[].unread_basis_object_seq` | UInt64String | 必填 | 实际计数基准，取当前Epoch的有效本地位置和服务端已读位置的最大值。两者皆无时为"0"。 |
+| `threads[].server_read_through_object_seq` | UInt64String | 必填 | 本次查询处理后的服务端已读前缀，与本次计数基准相同。 |
 | `threads[].unread_count` | Count | 必填 | 当前有效网红消息中object_seq大于本次计数基准的条数。用户消息、墓碑不计入。 |
 | `threads[].reset_read_position` | boolean | 必填 | 是否缺少当前Epoch的有效本地位置。缺少该会话项、Epoch为null或不同则为true，应按回包Epoch和unread_basis_object_seq恢复；有效本地位置则为false。 |
-| `threads[].latest_message` | LatestMessage或null | 必填 | 最新有效消息的展示预览；全部消息已删或会话无有效消息时null。含created_at_ms的六个内部字段见2.7。不能据预览推进cursor或标读。 |
+| `threads[].latest_message` | LatestMessage或null | 必填 | 最新有效消息的展示预览；全部消息已删或会话无有效消息时null。必填字段及可选`link_type`见2.7。不能据预览推进cursor或标读。 |
 | `threads[].sync_hints` | SyncHint数组 | 必填，可为[] | 对应会话各Scope的变化提示；结构字段见2。提示只用于安排读取任务。 |
 
-每个实际返回的会话先选择计数基准，再计算当前有效网红消息中 `object_seq>计数基准` 的条数；只统计未删除、`sender_type="role"` 且 `sender_id=role_id` 的消息。服务端随后将该会话当前Epoch已读位置推进为 `max(原服务端已读位置, 本次计数基准, 本次计入未读的消息中最大的object_seq)`；本次没有未读时只取前两项的最大值。无原服务端位置按0处理，不能把未读条数或 `current_object_seq` 当作这个最大消息序号。计数响应保留推进前的 `unread_count` 和 `unread_basis_object_seq`，同时返回保存后的 `server_read_through_object_seq`。
+每个实际返回的会话按选定基准计算 `object_seq > unread_basis_object_seq` 的消息条数。只统计当前Epoch及活动数据代次中未删除、`sender_type="role"` 且 `sender_id=role_id` 的消息。请求显式提交了当前Epoch的有效本地位置且大于原服务端位置时，保存提交的位置。打开或刷新列表可重复查到同一条未读消息，直到客户端提交覆盖该消息的已读位置或该消息被删除。
 
-本接口查询会推进服务端已读位置；只更新本页实际返回的会话，携带在请求中但不属于本页、或因展示资料缺失而被过滤的会话不因此更新。客户端只需要总未读数或消息存在性时使用3.3的只读接口。重复请求使用相同的有效本地位置时，仍按该本地位置计数，不能因为服务端位置已经更大就改用它；重试与迟到请求不会使服务端已读位置回退。查询响应丢失、超时或收到503时，服务端位置可能已经推进；没有有效本地位置时，重试可能改用已推进的服务端基准并返回更小的未读数，不保证重复查询得到首次计数。
+只有本页实际返回的会话会合并本地已读位置。缺少本地位置、Epoch未知或不同、提交位置不超过已有位置时，服务端位置保持原值。客户端只需要总未读数或消息存在性时使用3.3的只读接口。提交更大位置的查询响应丢失、超时或收到503时，服务端可能已保存该位置。使用相同位置重试时，按当时已保存的位置与请求位置重新计算。
 
-客户端采纳响应时须隔离旧账号、旧分页轮次、旧Epoch、过时thread_revision及迟到请求。请求带有有效本地位置时，只有回包Epoch、计数基准仍与本机当前位置匹配，才采纳 `unread_count`；不能仅比较内容版本。请求发出时没有有效本地位置，且响应到达时仍无该Epoch的有效本地位置时，按回包 `messages_sync_epoch` 和计数前的 `unread_basis_object_seq` 初始化本机阅读基线，再采纳相应计数；若本机已产生更新位置，不用旧响应覆盖它。
+客户端采纳响应时须隔离旧账号、旧分页轮次、旧Epoch、过时thread_revision及迟到请求。请求带有有效本地位置时，确认该本地位置自请求发出后未变化，且回包的 `unread_basis_object_seq` 大于或等于当前位置，再采纳 `unread_count`。请求发出时没有有效本地位置，且响应到达时仍无该Epoch的有效本地位置时，按回包 `messages_sync_epoch` 和 `unread_basis_object_seq` 初始化本机阅读基线，再采纳相应计数；若本机已产生更新位置，不用旧响应覆盖它。
 
 `server_read_through_object_seq` 仅说明服务端位置已经保存到哪里，不自动覆盖有效本地位置，也不证明本设备实际展示或同步完成。本机实际展示消息后再推进本地已读，并可通过3.2主动上报；缓存下载、列表预览和消息创建回包均不直接确认本机已读或推进同步cursor。新设备只能恢复服务端已经保存的基线，上线前从未上传或保存的历史阅读状态无法由接口补回。
 
 `intimacy_level`、`avatar_url`、`nickname` 按本次有效查询的结果刷新。它们可以在 `thread_revision` 不变时变化，客户端不能仅因版本相同就忽略这些展示字段；仍须隔离旧账号、旧分页轮次和迟到请求的响应。列表等级不带 `intimacy_score` 或版本，也不初始化或更新2.6/5.4的Session快照。
+
+采纳有效查询响应时，使用整个`latest_message`替换旧预览。新预览省略`link_type`时，清除旧预览的链接类型及相应的列表样式。`latest_message=null`时清除整个预览。
 
 `POST /auto-media/api/chat/threads/query`，本次请求的 `X-Request-ID` 为 `req_threads_1`。请求正文如下。
 
@@ -355,7 +360,7 @@ RecordsPayload是records:query响应剔除request_id和server_time_ms后的记�
 }
 ```
 
-假设原服务端已读位置为95，本机已读到98，99是用户消息、100是网红消息。本次以98计数得到1条未读，同时将服务端位置推进到100。响应（HTTP 200）：
+假设原服务端已读位置为99，本机已读到98，序号100是网红的post链接消息。本次以99计数得到1条未读，服务端已读位置仍为99。HTTP 200响应如下。
 
 ```json
 {
@@ -372,8 +377,8 @@ RecordsPayload是records:query响应剔除request_id和server_time_ms后的记�
       "thread_revision": "105",
       "messages_sync_epoch": "msg-e1",
       "current_object_seq": "100",
-      "unread_basis_object_seq": "98",
-      "server_read_through_object_seq": "100",
+      "unread_basis_object_seq": "99",
+      "server_read_through_object_seq": "99",
       "unread_count": 1,
       "reset_read_position": false,
       "latest_message": {
@@ -381,8 +386,9 @@ RecordsPayload是records:query响应剔除request_id和server_time_ms后的记�
         "sender_type": "role",
         "sender_id": "role_1",
         "message_type": "text",
-        "preview": "明天见",
-        "created_at_ms": 1793669999960
+        "preview": "这篇路线分享你可能会喜欢。",
+        "created_at_ms": 1793669999960,
+        "link_type": "post"
       },
       "sync_hints": [
         {
@@ -492,9 +498,9 @@ Content-Type: application/json
 
 | 字段路径 | 类型 | 必填/默认值 | 含义与使用规则 |
 |---|---|---|---|
-| `local_read_positions` | 对象数组 | 可省略，默认[] | 字段结构与第3节列表请求相同，每项必填 `role_id`、`messages_sync_epoch`、`read_through_object_seq`，同一role_id最多一项。每个会话独立按有效当前Epoch本地位置、服务端当前Epoch位置、0的顺序选择基准。 |
+| `local_read_positions` | 对象数组 | 可省略，默认[] | 字段结构与第3节列表请求相同，每项必填 `role_id`、`messages_sync_epoch`、`read_through_object_seq`，同一role_id最多一项。每个会话分别取当前Epoch的有效本地位置和服务端位置的最大值，缺失位置按0处理。 |
 
-允许请求正文为 `{}`，此时各会话使用服务端当前Epoch位置或0；显式传 `[]` 等价。有效当前Epoch本地位置即使小于服务端位置也优先；本地Epoch为null或不同则忽略该项的位置并使用当前Epoch兜底，当前Epoch的未来位置返回HTTP 400 INVALID_READ_POSITION。重复role_id、未知字段或数组格式非法返回HTTP 400 INVALID_ARGUMENT。本接口不接收 `page_size` 或 `page_token`。
+允许请求正文为 `{}`，此时各会话使用服务端当前Epoch位置或0；显式传 `[]` 等价。本地Epoch为null或不同则忽略该项的位置并使用服务端当前Epoch位置或0。当前Epoch的未来位置返回HTTP 400 INVALID_READ_POSITION。重复role_id、未知字段或数组格式非法返回HTTP 400 INVALID_ARGUMENT。本接口不接收 `page_size` 或 `page_token`。
 
 响应字段（HTTP 200；另含第1节公共字段）：
 
@@ -525,7 +531,7 @@ Content-Type: application/json
 }
 ```
 
-假设role_1按本地98计算有1条未读，其他角色按各自服务端位置或0计算共2条，响应为HTTP 200：
+假设role_1的服务端已读位置为99，按99计算有1条未读，其他角色按各自服务端位置或0计算共2条，响应为HTTP 200：
 
 ```json
 {
@@ -536,7 +542,7 @@ Content-Type: application/json
 }
 ```
 
-总览响应不包含各会话的Epoch和计数基准，不能据总数恢复本地阅读位置。客户端将本次汇总响应绑定到请求发出时的账号和本地阅读位置快照；本地阅读状态已变化或有更新请求时丢弃迟到总数，再按当前状态重新请求，查询不会消耗未读。列表查询或主动上报已经推进服务端位置后，不带有效本地位置的后续汇总按新服务端位置计算；仍带有效旧本地位置时继续按该本地位置计算，不强制与服务端基准结果相同。
+总览响应不包含各会话的Epoch和计数基准，不能据总数恢复本地阅读位置。客户端将汇总响应绑定到发出请求时的账号和本地阅读位置快照。本地阅读状态已变化或有更新请求时，丢弃迟到总数并按当前状态重新请求。服务端收到更大的有效已读位置并保存后，后续汇总即使收到同Epoch的较小位置，也使用较大的服务端位置。
 
 ## 4 Scope位置查询：sync-state
 
@@ -800,7 +806,7 @@ Content-Type: application/json
 
 ### 5.5 亲密度主动消息下行示例
 
-下面是通过messages普通区间、内联读取或`messages:batchGet`取得的一条非首条亲密度消息的完整`SyncRecord`示例。`moment_id`是卡片任务ID，`card_id`是实际发布卡片ID，`theme_key`是所用源任务顶层冻结的主题字符串；它们不是读取任务或本消息的身份。
+下面是通过messages普通区间、内联读取或`messages:batchGet`取得的一条非首条有卡亲密度消息的完整`SyncRecord`示例。`moment_id`是卡片任务ID，`card_id`是实际发布卡片ID，`theme_key`是所用源任务顶层冻结的主题字符串；它们不是读取任务或本消息的身份。
 
 ```json
 {
@@ -866,9 +872,9 @@ Content-Type: application/json
 
 本修订验收覆盖以下客户端行为；服务端完整迁移与发布校验以SERVER_DESIGN_FINAL.md为准：
 
-- 首条亲密度消息，包括首次接受LV5后的补发，在所有查询入口均返回proactive_context=null，正文、列表预览及未读计数照常。
-- 非首条亲密度消息完整返回七字段v1上下文；theme_key原样保存，缺字段或非法值不被当作合法非null上下文。
-- object_seq=1的普通消息、post消息及首条删除后的object_seq>1亲密度消息沿用各自规则，post仍为五字段v1。
+- 首条有卡亲密度消息，包括首次接受LV5后的补发，在所有完整消息查询中返回`proactive_context=null`。会话列表依照2.7省略`link_type`，仍提供正文预览和未读计数。
+- 非首条有卡亲密度消息返回完整七字段v1上下文，`theme_key`原样保存。所有无卡亲密度消息的`proactive_context`均为`null`。
+- `object_seq=1`的普通消息、post消息及首条删除后的`object_seq>1`亲密度消息沿用各自的完整消息规则，post仍为五字段v1。会话列表按2.7返回可选的`link_type`，首条post仍返回`post`。
 - 应用权威null时清除旧卡片状态，客户端接受首条server_llm消息的null上下文，不合成历史触发信息。
 - 上线前隔离补齐、测试缓存清理和完整重读完成后，再恢复正常增量；代码已接入，真实数据库迁移尚未执行。
 
